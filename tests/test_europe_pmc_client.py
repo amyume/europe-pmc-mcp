@@ -1,14 +1,22 @@
 
 import httpx
 import pytest
-from unittest.mock import patch
 
 from datetime import datetime, timezone
 from unittest.mock import patch
 
 from europe_pmc_mcp.clients.europe_pmc import EuropePmcClient
+from europe_pmc_mcp.exceptions import (
+    EuropePmcConnectionError,
+    EuropePmcError,
+    EuropePmcNotFoundError,
+    EuropePmcRateLimitError,
+    EuropePmcServerError,
+    EuropePmcTimeoutError,
+)
 
-#Teste da bsuca de artigos:
+
+# Teste da busca de artigos.
 def test_search_sends_expected_parameters():
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.method == "GET"
@@ -48,7 +56,7 @@ def test_search_sends_expected_parameters():
         client.close()
 
 
-#Teste para retorno de metadados, ou detalhes de um artigo:
+# Teste para retorno de metadados de um artigo.
 def test_get_article_sends_expected_parameters():
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.method == "GET"
@@ -77,7 +85,7 @@ def test_get_article_sends_expected_parameters():
         client.close()
 
 
-#Teste de falha ou exceção (retorno 500):
+# Teste de erro HTTP 500.
 def test_search_raises_error_when_api_returns_500():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
@@ -89,27 +97,31 @@ def test_search_raises_error_when_api_returns_500():
     client = EuropePmcClient(transport=transport)
 
     try:
-        with pytest.raises(httpx.HTTPStatusError):
+        with pytest.raises(EuropePmcServerError):
             client.search("malaria")
     finally:
         client.close()
 
-#Teste para falha de conexão com o servidor:
+
+# Teste para falha de conexão com o servidor.
 def test_search_raises_error_when_connection_fails():
     def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("Connection failed", request=request,
+        raise httpx.ConnectError(
+            "Connection failed",
+            request=request,
         )
 
     transport = httpx.MockTransport(handler)
     client = EuropePmcClient(transport=transport)
 
     try:
-        with pytest.raises(httpx.RequestError):
+        with pytest.raises(EuropePmcConnectionError):
             client.search("malaria")
     finally:
         client.close()
 
-#Teste para 'Quantidade de páginas' inválida:
+
+# Teste para quantidade de páginas inválida.
 def test_search_rejects_invalid_page_size():
     transport = httpx.MockTransport(
         lambda request: httpx.Response(200, json={})
@@ -125,7 +137,8 @@ def test_search_rejects_invalid_page_size():
     finally:
         client.close()
 
-#Teste para validar a consulta/query, evitando nulidades:
+
+# Teste para validar a consulta.
 def test_search_rejects_empty_query():
     transport = httpx.MockTransport(
         lambda request: httpx.Response(200, json={})
@@ -141,7 +154,8 @@ def test_search_rejects_empty_query():
     finally:
         client.close()
 
-#Teste de validação do parâmetro 'source' passado ao método 'get_article':
+
+# Teste de validação do parâmetro source.
 def test_get_article_rejects_empty_source():
     transport = httpx.MockTransport(
         lambda request: httpx.Response(200, json={})
@@ -157,7 +171,8 @@ def test_get_article_rejects_empty_source():
     finally:
         client.close()
 
-#Teste de validação do parâmetro 'article_id' passado ao método 'get_article':
+
+# Teste de validação do parâmetro article_id.
 def test_get_article_rejects_empty_article_id():
     transport = httpx.MockTransport(
         lambda request: httpx.Response(200, json={})
@@ -189,14 +204,13 @@ def test_search_raises_connect_timeout():
     )
 
     try:
-        with pytest.raises(httpx.ConnectTimeout):
+        with pytest.raises(EuropePmcTimeoutError):
             client.search(
                 query="malaria",
                 page_size=5,
             )
     finally:
         client.close()
-
 
 
 def test_search_retries_after_service_unavailable():
@@ -260,14 +274,13 @@ def test_search_stops_after_max_retry_attempts():
     client = EuropePmcClient(transport=transport)
 
     try:
-        with pytest.raises(httpx.HTTPStatusError) as error:
+        with pytest.raises(EuropePmcServerError):
             client.search(
                 query="malaria",
                 page_size=5,
             )
 
         assert attempts == 3
-        assert error.value.response.status_code == 503
 
     finally:
         client.close()
@@ -285,7 +298,7 @@ def test_search_respects_configured_max_attempts():
             json={"error": "Serviço indisponível"},
         )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = httpx.MockTransport(handler=mock_handler)
 
     client = EuropePmcClient(
         transport=transport,
@@ -294,14 +307,13 @@ def test_search_respects_configured_max_attempts():
     )
 
     try:
-        with pytest.raises(httpx.HTTPStatusError) as error:
+        with pytest.raises(EuropePmcServerError):
             client.search(
                 query="malaria",
                 page_size=5,
             )
 
         assert attempts == 2
-        assert error.value.response.status_code == 503
 
     finally:
         client.close()
@@ -410,7 +422,7 @@ def test_search_stops_after_persistent_timeout(timeout_type):
     )
 
     try:
-        with pytest.raises(timeout_type):
+        with pytest.raises(EuropePmcTimeoutError):
             client.search(
                 query="malaria",
                 page_size=5,
@@ -422,12 +434,20 @@ def test_search_stops_after_persistent_timeout(timeout_type):
         client.close()
 
 
-
 @pytest.mark.parametrize(
-    "status_code",
-    [400, 401, 403, 404, 422],
+    "status_code, expected_exception",
+    [
+        (400, EuropePmcError),
+        (401, EuropePmcError),
+        (403, EuropePmcError),
+        (404, EuropePmcNotFoundError),
+        (422, EuropePmcError),
+    ],
 )
-def test_search_does_not_retry_permanent_http_errors(status_code):
+def test_search_does_not_retry_permanent_http_errors(
+    status_code,
+    expected_exception,
+):
     attempts = 0
 
     def mock_handler(request: httpx.Request) -> httpx.Response:
@@ -448,11 +468,10 @@ def test_search_does_not_retry_permanent_http_errors(status_code):
     )
 
     try:
-        with pytest.raises(httpx.HTTPStatusError) as error:
+        with pytest.raises(expected_exception):
             client.search(query="malaria")
 
         assert attempts == 1
-        assert error.value.response.status_code == status_code
 
     finally:
         client.close()
@@ -487,7 +506,7 @@ def test_search_respects_retry_after_header():
             },
         )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = httpx.MockTransport(handler=mock_handler)
 
     client = EuropePmcClient(
         transport=transport,
@@ -537,7 +556,7 @@ def test_search_respects_retry_after_http_date():
             },
         )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = httpx.MockTransport(handler=mock_handler)
 
     client = EuropePmcClient(
         transport=transport,
@@ -622,7 +641,7 @@ def test_search_rejects_retry_after_above_max_delay():
             json={"error": "Muitas requisições"},
         )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = httpx.MockTransport(handler=mock_handler)
 
     client = EuropePmcClient(
         transport=transport,
@@ -636,10 +655,9 @@ def test_search_rejects_retry_after_above_max_delay():
             "europe_pmc_mcp.clients.europe_pmc.time.sleep"
         ) as mock_sleep:
 
-            with pytest.raises(httpx.HTTPStatusError) as exc_info:
+            with pytest.raises(EuropePmcRateLimitError):
                 client.search(query="malaria")
 
-        assert exc_info.value.response.status_code == 429
         assert attempts == 1
         mock_sleep.assert_not_called()
 
@@ -669,7 +687,7 @@ def test_get_article_retries_after_service_unavailable():
             },
         )
 
-    transport = httpx.MockTransport(mock_handler)
+    transport = httpx.MockTransport(handler=mock_handler)
 
     client = EuropePmcClient(
         transport=transport,
@@ -685,4 +703,3 @@ def test_get_article_retries_after_service_unavailable():
 
     finally:
         client.close()
-

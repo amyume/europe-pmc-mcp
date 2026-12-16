@@ -5,12 +5,20 @@ import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
+from europe_pmc_mcp.exceptions import (
+    EuropePmcError,
+    EuropePmcConnectionError,
+    EuropePmcTimeoutError,
+    EuropePmcRateLimitError,
+    EuropePmcServerError,
+    EuropePmcNotFoundError,
+)
 
 # Cliente da API REST do Europe PMC.
 class EuropePmcClient:
     BASE_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 
-    # Construtor.
+    #Construtor:
     def __init__(
         self,
         timeout: float = 10.0,
@@ -20,9 +28,7 @@ class EuropePmcClient:
         max_retry_delay: float = 30.0,
     ) -> None:
         if max_attempts < 1:
-            raise ValueError(
-                "max_attempts deve ser maior ou igual a 1."
-            )
+            raise ValueError("max_attempts deve ser maior ou igual a 1.")
 
         if backoff_factor < 0:
             raise ValueError(
@@ -43,7 +49,7 @@ class EuropePmcClient:
             transport=transport,
         )
 
-    # Procura publicações e retorna uma resposta em JSON.
+    #Procura publicações, e retorna uma resposta em JSON:
     def search(
         self,
         query: str,
@@ -70,7 +76,7 @@ class EuropePmcClient:
 
         return response.json()
 
-    # Retorna metadados de uma publicação.
+    #Retorna metadados de uma publicação:
     def get_article(
         self,
         source: str,
@@ -97,6 +103,7 @@ class EuropePmcClient:
     def close(self) -> None:
         self._http.close()
 
+
     def _request_with_retry(
         self,
         url: str,
@@ -116,19 +123,27 @@ class EuropePmcClient:
                 )
 
                 if response.status_code not in retryable_status_codes:
-                    response.raise_for_status()
+                    self._raise_http_error(response)
                     return response
 
                 if attempt == self._max_attempts - 1:
-                    response.raise_for_status()
+                    self._raise_http_error(response)
 
                 retry_after = self._parse_retry_after(
                     response.headers.get("Retry-After")
                 )
 
-            except (httpx.ConnectTimeout, httpx.ReadTimeout):
+            except (httpx.ConnectTimeout, httpx.ReadTimeout) as error:
                 if attempt == self._max_attempts - 1:
-                    raise
+                    raise EuropePmcTimeoutError(
+                        "A requisição excedeu o tempo limite."
+                    ) from error
+
+            except httpx.ConnectError as error:
+                if attempt == self._max_attempts - 1:
+                    raise EuropePmcConnectionError(
+                        "Não foi possível conectar à Europe PMC."
+                    ) from error
 
             delay = self._backoff_factor * (2 ** attempt)
 
@@ -137,18 +152,47 @@ class EuropePmcClient:
 
             if delay > self._max_retry_delay:
                 if retry_after is not None:
-                    response.raise_for_status()
+                    self._raise_http_error(response)
 
-                raise TimeoutError(
+                raise EuropePmcTimeoutError(
                     "O tempo necessário para uma nova tentativa "
                     "excede o limite configurado."
                 )
 
             time.sleep(delay)
 
-        raise RuntimeError(
-            "Não foi possível concluir a requisição HTTP."
+        raise EuropePmcError(
+            "Não foi possível concluir a requisição à Europe PMC."
         )
+
+    @staticmethod
+    def _raise_http_error(response: httpx.Response) -> None:
+        """Converte respostas HTTP em exceções próprias do projeto."""
+
+        try:
+            response.raise_for_status()
+
+        except httpx.HTTPStatusError as error:
+            status_code = response.status_code
+
+            if status_code == 404:
+                raise EuropePmcNotFoundError(
+                    "O recurso solicitado não foi encontrado."
+                ) from error
+
+            if status_code == 429:
+                raise EuropePmcRateLimitError(
+                    "O limite de requisições foi atingido."
+                ) from error
+
+            if 500 <= status_code <= 599:
+                raise EuropePmcServerError(
+                    "A Europe PMC apresentou um erro interno."
+                ) from error
+
+            raise EuropePmcError(
+                f"A Europe PMC retornou o status HTTP {status_code}."
+            ) from error
 
     def _parse_retry_after(
         self,

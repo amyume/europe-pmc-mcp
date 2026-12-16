@@ -78,8 +78,6 @@ def test_search_articles_normalizes_results():
         cursor_mark="*",
     )
 
-
-
 def test_get_article_normalizes_details():
     client = Mock()
 
@@ -145,7 +143,7 @@ def test_normalize_article_with_core_metadata():
 @pytest.mark.parametrize(
     "query, search_mode, expected",
     [
-        # Consulta simples
+        #Consulta simples:
         ("malaria", "all", "malaria"),
         ("malaria", "title", "TITLE:malaria"),
         (
@@ -154,7 +152,7 @@ def test_normalize_article_with_core_metadata():
             "(TITLE:malaria OR ABSTRACT:malaria)",
         ),
 
-        # Consulta booleana
+        #Consulta booleana:
         (
             "malaria AND vaccine",
             "all",
@@ -174,14 +172,14 @@ def test_normalize_article_with_core_metadata():
             ),
         ),
 
-        # Consulta com agrupamento
+        #Consulta com agrupamento:
         (
             "(malaria OR dengue) AND vaccine",
             "title",
             "TITLE:((malaria OR dengue) AND vaccine)",
         ),
 
-        # Consulta com frase exata
+        #Consulta com frase exata:
         (
             '"machine learning" AND malaria',
             "title",
@@ -189,6 +187,7 @@ def test_normalize_article_with_core_metadata():
         ),
     ],
 )
+
 def test_build_search_query(query, search_mode, expected):
     result = build_search_query(
         query=query,
@@ -207,6 +206,7 @@ def test_build_search_query(query, search_mode, expected):
         ("PUB_YEAR:[2020 TO 2025]", "title_abstract"),
     ],
 )
+
 def test_build_search_query_rejects_explicit_fields(
     query,
     search_mode,
@@ -219,8 +219,6 @@ def test_build_search_query_rejects_explicit_fields(
             query=query,
             search_mode=search_mode,
         )
-
-
 
 def test_search_articles_applies_search_mode():
     client = Mock()
@@ -283,8 +281,6 @@ def test_search_articles_returns_next_cursor_mark():
     assert len(result["articles"]) == 1
     assert result["next_cursor_mark"] == "cursor-page-2"
 
-
-
 def test_search_articles_forwards_cursor_mark():
     client = Mock()
 
@@ -312,7 +308,6 @@ def test_search_articles_forwards_cursor_mark():
 
     assert result["next_cursor_mark"] == "cursor-page-3"
 
-
 def test_search_articles_raises_error_when_result_list_is_missing():
     client = Mock()
 
@@ -324,3 +319,70 @@ def test_search_articles_raises_error_when_result_list_is_missing():
 
     with pytest.raises(KeyError):
         service.search_articles(query="malaria")
+
+def test_build_search_query_rejects_invalid_search_mode():
+    with pytest.raises(ValueError, match="Modo de pesquisa inválido"):
+        build_search_query(
+            query="malaria",
+            search_mode="invalid",
+        )
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "",
+        " ",
+        "   ",
+    ],
+)
+def test_build_search_query_rejects_empty_query(query):
+    with pytest.raises(ValueError, match="A consulta não pode estar vazia"):
+        build_search_query(
+            query=query,
+            search_mode="all",
+        )
+
+def test_search_articles_returns_none_when_next_cursor_mark_is_missing():
+    client = Mock()
+    client.search.return_value = {
+        "hitCount": 0,
+        "resultList": {
+            "result": [],
+        },
+    }
+
+    service = ArticleService(client)
+
+    result = service.search_articles(query="malaria")
+
+    assert result["next_cursor_mark"] is None
+
+def test_normalize_article_prefers_journal_title():
+    article = {
+        "id": "123",
+        "journalTitle": "Journal Title Direct",
+        "journalInfo": {
+            "journal": {
+                "title": "Journal Title Nested",
+            }
+        },
+    }
+
+    result = normalize_article(article)
+
+    assert result["journal"] == "Journal Title Direct"
+
+def test_get_article_raises_error_when_result_is_missing():
+    client = Mock()
+    client.get_article.return_value = {
+        "version": "6.9",
+        "hitCount": 0,
+    }
+
+    service = ArticleService(client)
+
+    with pytest.raises(KeyError):
+        service.get_article(
+            source="MED",
+            article_id="12345",
+        )

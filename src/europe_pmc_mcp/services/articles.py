@@ -1,12 +1,11 @@
 
 from typing import Any
-
 from europe_pmc_mcp.clients.europe_pmc import EuropePmcClient
 import re
 
 
 def normalize_article(article: dict[str, Any]) -> dict[str, Any]:
-    """Normalize article metadata returned by Europe PMC."""
+    """Normaliza os metadados de um artigo retornado pela Europe PMC."""
 
     journal_info = article.get("journalInfo") or {}
     journal = journal_info.get("journal") or {}
@@ -30,7 +29,6 @@ def normalize_article(article: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-
 def build_search_query(
     query: str,
     search_mode: str = "all",
@@ -52,7 +50,6 @@ def build_search_query(
     if search_mode == "all":
         return query
 
-    # Detecta expressões que já possuem campos explícitos.
     explicit_field_pattern = r"\b[A-Za-z_][A-Za-z0-9_]*\s*:"
 
     if re.search(explicit_field_pattern, query):
@@ -79,14 +76,10 @@ def build_search_query(
     )
 
 
-
 class ArticleService:
     def __init__(self, client: EuropePmcClient) -> None:
         self._client = client
 
-    
-    
-    
     def search_articles(
         self,
         query: str,
@@ -116,7 +109,6 @@ class ArticleService:
             "next_cursor_mark": response.get("nextCursorMark"),
         }
 
-
     def get_article(
         self,
         source: str,
@@ -130,5 +122,3 @@ class ArticleService:
         article = response["result"]
 
         return normalize_article(article)
-
-
